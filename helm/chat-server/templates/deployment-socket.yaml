@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+meta
+  name: {{ include "chat-app.fullname" . }}-socket
+  labels:
+    app: {{ include "chat-app.name" . }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ include "chat-app.name" . }}
+      tier: socket
+  template:
+    meta
+      labels:
+        app: {{ include "chat-app.name" . }}
+        tier: socket
+      annotations:
+        {{- toYaml .Values.podAnnotations | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "chat-app.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: socket-server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: ws
+              containerPort: 9000
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          env:
+            - name: RUST_LOG
+              value: {{ .Values.env.LOG_LEVEL }}
+            - name: REDIS_URL
+              value: {{ .Values.env.REDIS_URL }}
+            - name: SERVER_ID
+              value: {{ .Values.env.SERVER_ID }}
+          volumeMounts:
+            - name: config-volume
+              mountPath: /etc/chat
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9090
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 9090
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: config-volume
+          configMap:
+            name: {{ include "chat-app.fullname" . }}-config
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chat-app.fullname" . }}-config
+  labels:
+    app: {{ include "chat-app.name" . }}
+data:
+  config.toml: |
+    [server]
+    host = "{{ .Values.config.server.host }}"
+    port = {{ .Values.config.server.port }}
+    server_id = "{{ .Values.env.SERVER_ID }}"
+
+    [api]
+    host = "{{ .Values.config.api.host }}"
+    port = {{ .Values.config.api.port }}
+
+    [redis]
+    url = "{{ .Values.config.redis.url }}"
+    max_connections = {{ .Values.config.redis.max_connections }}
+
+    [cache]
+    ttl_seconds = {{ .Values.config.cache.ttl_seconds }}
+    max_local_entries = {{ .Values.config.cache.max_local_entries }}
+
+    [metrics]
+    enabled = true
+    port = 9090

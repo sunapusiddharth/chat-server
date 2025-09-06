@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+meta
+  name: {{ include "chat-app.fullname" . }}-api
+  labels:
+    app: {{ include "chat-app.name" . }}
+spec:
+  type: {{ .Values.apiService.type }}
+  ports:
+    - port: {{ .Values.apiService.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app: {{ include "chat-app.name" . }}
+    tier: api

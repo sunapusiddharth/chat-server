@@ -1,0 +1,15 @@
+{{- if .Values.podAnnotations.prometheus\.io/scrape }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+meta
+  name: {{ include "chat-app.fullname" . }}
+  labels:
+    app: {{ include "chat-app.name" . }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ include "chat-app.name" . }}
+  endpoints:
+  - port: metrics
+    interval: 15s
+{{- end }}
