@@ -1,0 +1,53 @@
+[package]
+name = "chat-integration-tests"
+version = "0.1.0"
+edition = "2021"
+
+[[test]]
+name = "one_to_one"
+path = "tests/one_to_one.rs"
+harness = false
+
+[[test]]
+name = "group_chat"
+path = "tests/group_chat.rs"
+harness = false
+
+[[test]]
+name = "reconnection"
+path = "tests/reconnection.rs"
+harness = false
+
+[[test]]
+name = "multi_server"
+path = "tests/multi_server.rs"
+harness = false
+
+[[test]]
+name = "redis_fallback"
+path = "tests/redis_fallback.rs"
+harness = false
+
+[[test]]
+name = "e2ee"
+path = "tests/e2ee.rs"
+harness = false
+
+[[test]]
+name = "graceful_shutdown"
+path = "tests/graceful_shutdown.rs"
+harness = false
+
+[dependencies]
+tokio = { version = "1.36", features = ["full", "test-util"] }
+common = { path = "../common" }
+socket-server = { path = "../socket-server" }
+api = { path = "../api" }
+redis = { version = "0.24", features = ["tokio-comp"] }
+reqwest = { version = "0.11", features = ["json"] }
+fastwebsockets = "0.10"
+hyper = { version = "0.14", features = ["client", "http1"] }
+futures-util = "0.3"
+serde_json = "1.0"
+tracing-subscriber = "0.3"
+tempfile = "3.8"

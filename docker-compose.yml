@@ -1,0 +1,62 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis/redis-stack-server:latest
+    ports:
+      - "6379:6379"
+      - "8001:8001" # Redis Insight
+
+  chat-server-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.chat
+    ports:
+      - "9000:9000"
+      - "9001:9001" # WebTransport
+    environment:
+      - RUST_LOG=info
+      - SERVER_ID=server-1
+    depends_on:
+      - redis
+
+  chat-server-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.chat
+    ports:
+      - "9002:9000"
+      - "9003:9001"
+    environment:
+      - RUST_LOG=info
+      - SERVER_ID=server-2
+    depends_on:
+      - redis
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    ports:
+      - "8000:8000"
+    environment:
+      - RUST_LOG=info
+    depends_on:
+      - chat-server-1
+      - chat-server-2
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    depends_on:
+      - prometheus
