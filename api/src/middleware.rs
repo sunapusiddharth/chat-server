@@ -1,24 +1,30 @@
+// Add AuthenticatedUser extractor
 use axum::{
-    middleware::Next,
-    response::Response,
-    Request,
+    async_trait,
+    extract::FromRequestParts,
+    http::{request::Parts, StatusCode},
 };
-use tracing::{info, Span};
-use std::time::Instant;
 
-pub async fn trace_requests<B>(req: Request<B>, next: Next<B>) -> Response {
-    let start = Instant::now();
-    let method = req.method().clone();
-    let uri = req.uri().clone();
+#[async_trait]
+impl<S> FromRequestParts<S> for AuthenticatedUser
+where
+    S: Send + Sync,
+{
+    type Rejection = (StatusCode, &'static str);
 
-    let span = Span::current();
-    span.record("method", &method.as_str());
-    span.record("uri", &uri.to_string());
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        // In real app: validate JWT from Authorization header
+        // For demo, get from query or hardcoded
+        if let Some(query) = parts.uri.query() {
+            if let Some(user_id) = query.split('&').find(|s| s.starts_with("user_id=")) {
+                let id = user_id["user_id=".len()..].to_string();
+                return Ok(AuthenticatedUser(id));
+            }
+        }
 
-    let response = next.run(req).await;
-
-    let duration = start.elapsed();
-    info!(?method, ?uri, ?duration, "Request completed");
-
-    response
+        Err((StatusCode::UNAUTHORIZED, "No user_id provided"))
+    }
 }
+
+#[derive(Clone)]
+pub struct AuthenticatedUser(pub String);
