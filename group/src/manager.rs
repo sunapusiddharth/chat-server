@@ -3,6 +3,13 @@ use crate::pubsub;
 use crate::storage::GroupStorage;
 use std::sync::Arc;
 use tokio::task;
+use redis::AsyncCommands;
+use redis::aio::PubSub;
+use serde_json;
+use uuid::Uuid;
+use tracing::log::error;
+use futures_util::StreamExt;
+
 
 pub struct GroupManager {
     storage: Arc<GroupStorage>,
@@ -17,27 +24,41 @@ impl GroupManager {
     }
 
     pub async fn join_group(&self, group_id: &GroupId) -> Result<(), ChatError> {
-        // Subscribe to Redis channel in background
         let group_id = group_id.to_string();
         let storage = self.storage.clone();
 
         task::spawn(async move {
-            if let Ok(client) = redis::Client::open("redis://localhost:6379") {
-                if let Ok(mut conn) = client.get_async_connection().await {
-                    let channel = format!("group:{}", group_id);
-                    let mut pubsub = conn.as_pubsub();
-                    let _ = pubsub.subscribe(&channel).await;
+            match redis::Client::open("redis://localhost:6379") {
+                Ok(client) => match client.get_async_connection().await {
+                    Ok(mut conn) => {
+                        let channel = format!("group:{}", group_id);
+                        let mut pubsub = conn.into_pubsub();
+                        if let Err(e) = pubsub.subscribe(&channel).await {
+                            error!("Failed to subscribe to channel {}: {}", channel, e);
+                            return;
+                        }
 
-                    while let Ok(msg) = pubsub.get_message().await {
-                        let payload: String = msg.get_payload().unwrap_or_default();
-                        if let Ok(message) = serde_json::from_str::<common::Message>(&payload) {
-                            // Save to storage
-                            let _ = storage.save_message(&group_id, &message).await;
-                            // Broadcast locally
-                            let _ = pubsub::publish_to_group(&group_id, &message).await;
+                        let mut stream = pubsub.on_message();
+                        while let Some(msg) = stream.next().await {
+                            match msg.get_payload::<String>() {
+                                Ok(payload) => match serde_json::from_str::<common::Message>(&payload) {
+                                    Ok(message) => {
+                                        if let Err(e) = storage.save_message(&group_id, &message).await {
+                                            error!("Failed to save message: {}", e);
+                                        }
+                                        if let Err(e) = pubsub::publish_to_group(&group_id, &message).await {
+                                            error!("Failed to broadcast message: {}", e);
+                                        }
+                                    }
+                                    Err(e) => error!("Failed to parse message JSON: {}", e),
+                                },
+                                Err(e) => error!("Failed to get payload: {}", e),
+                            }
                         }
                     }
-                }
+                    Err(e) => error!("Failed to get Redis connection: {}", e),
+                },
+                Err(e) => error!("Failed to open Redis client: {}", e),
             }
         });
 

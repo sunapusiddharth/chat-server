@@ -1,4 +1,4 @@
-# chat-system/Cargo.toml
+# chat-server/Cargo.toml
 [workspace]
 members = [
     "common",
@@ -22,6 +22,6 @@ strip = true
 
 # chat-system/Cargo.toml
 [workspace.dependencies]
-tokio-uring = "0.6"
+tokio-uring = "0.5"
 bincode = "1.3"
 socket2 = "0.5"

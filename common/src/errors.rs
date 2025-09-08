@@ -1,4 +1,5 @@
 use thiserror::Error;
+use fastwebsockets::WebSocketError;
 
 #[derive(Error, Debug)]
 pub enum ChatError {
@@ -9,7 +10,7 @@ pub enum ChatError {
     Serde(#[from] serde_json::Error),
 
     #[error("WebSocket error: {0}")]
-    Ws(#[from] fastwebsockets::Error),
+    Ws(#[from] WebSocketError),
 
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),

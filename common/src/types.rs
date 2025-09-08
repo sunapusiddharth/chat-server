@@ -1,12 +1,26 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use chrono::{DateTime, Utc};
+use bincode::{serialize, deserialize};
+use rand::RngCore;
+use rand::rngs::OsRng;
+use blake3;
+use x25519_dalek::{PublicKey, StaticSecret, SharedSecret};
+use aes_gcm_siv::{
+    Aes256GcmSiv,
+    aead::{Aead, KeyInit, generic_array::GenericArray},
+};
+use zeroize::Zeroize;
+use std::ops::Drop;
+use crate::ChatError;
 
+// Type aliases
 pub type UserId = String;
 pub type ServerId = String;
 pub type GroupId = String;
 pub type ConnectionId = Uuid;
 
+// Core models
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct User {
     pub id: UserId,
@@ -14,15 +28,14 @@ pub struct User {
     pub last_seen: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Message {
     pub id: Uuid,
     pub from: UserId,
     pub to: Recipient,
-    pub content: String,
+    pub content: MessageContent,
     pub timestamp: DateTime<Utc>,
-        pub status: MessageStatus,
-
+    pub status: MessageStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -31,7 +44,15 @@ pub enum MessageContent {
     Encrypted(EncryptedMessage),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub enum MessageStatus {
+    #[default]
+    Pending,
+    Delivered,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize,PartialEq)]
 pub enum Recipient {
     User(UserId),
     Group(GroupId),
@@ -53,75 +74,12 @@ pub struct ServerLocation {
     pub last_updated: DateTime<Utc>,
 }
 
-
-use serde::{Deserialize, Serialize};
-use bincode::{serialize, deserialize};
-
+// Encryption models
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Message {
-    pub id: Uuid,
-    pub from: UserId,
-    pub to: Recipient,
-    pub content: String,
-    pub timestamp: DateTime<Utc>,
-    pub status: MessageStatus, // NEW
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub enum MessageStatus {
-    #[default]
-    Pending,
-    Delivered,
-    Failed,
-}
-
-// Helper for Bincode
-impl Message {
-    pub fn to_bytes(&self) -> Result<Vec<u8>, ChatError> {
-        serialize(self).map_err(|e| ChatError::Internal(format!("Bincode serialize: {}", e)))
-    }
-
-    pub fn from_bytes( &[u8]) -> Result<Self, ChatError> {
-        deserialize(data).map_err(|e| ChatError::Internal(format!("Bincode deserialize: {}", e)))
-    }
-     pub fn new_plaintext(from: UserId, to: Recipient, content: String) -> Self {
-        Self {
-            id: generate_message_id(),
-            from,
-            to,
-            content: MessageContent::Plaintext(content),
-            timestamp: now(),
-            status: MessageStatus::Pending,
-        }
-    }
-
-    pub fn new_encrypted(from: UserId, to: Recipient, encrypted: EncryptedMessage) -> Self {
-        Self {
-            id: generate_message_id(),
-            from,
-            to,
-            content: MessageContent::Encrypted(encrypted),
-            timestamp: now(),
-            status: MessageStatus::Pending,
-        }
-    }
-}
-
-
-//encryption
-use x25519_dalek::{PublicKey, StaticSecret};
-use aes_gcm_siv::{
-    Aes256GcmSiv,
-    aead::{Aead, KeyInit, OsRng},
-};
-use zeroize::Zeroize;
-use std::ops::Drop;
-
-#[derive(Clone, Serialize, Deserialize)]
 pub struct EncryptedMessage {
     pub ciphertext: Vec<u8>,
     pub nonce: Vec<u8>,
-    pub sender_pubkey: Vec<u8>, // X25519 public key
+    pub sender_pubkey: Vec<u8>,
 }
 
 #[derive(Clone, Zeroize)]
@@ -134,7 +92,7 @@ impl SessionKey {
     pub fn new() -> Self {
         let mut key = [0u8; 32];
         let mut rng = OsRng;
-        rand::RngCore::fill_bytes(&mut rng, &mut key);
+        rng.fill_bytes(&mut key);
         Self { key }
     }
 
@@ -148,7 +106,11 @@ impl SessionKey {
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), ChatError> {
         let cipher = Aes256GcmSiv::new_from_slice(&self.key)
             .map_err(|_| ChatError::Internal("Cipher init failed".into()))?;
-        let nonce = Aes256GcmSiv::generate_nonce(&mut OsRng);
+
+let mut nonce_bytes = [0u8; 12]; // 96-bit nonce
+OsRng.fill_bytes(&mut nonce_bytes);
+let nonce = GenericArray::from_slice(&nonce_bytes);
+
         let ciphertext = cipher.encrypt(&nonce, plaintext)
             .map_err(|_| ChatError::Internal("Encryption failed".into()))?;
         Ok((ciphertext, nonce.to_vec()))
@@ -184,7 +146,11 @@ impl E2EESession {
     }
 
     pub fn set_their_pubkey(&mut self, pubkey_bytes: &[u8]) -> Result<(), ChatError> {
-        let pubkey = PublicKey::from(pubkey_bytes);
+        let pubkey_array: [u8; 32] = pubkey_bytes
+    .try_into()
+    .map_err(|_| ChatError::Internal("Invalid public key length".into()))?;
+
+let pubkey = PublicKey::from(pubkey_array);
         self.their_pubkey = Some(pubkey);
         self.derive_session_key();
         Ok(())
@@ -218,3 +184,81 @@ impl E2EESession {
         }
     }
 }
+
+// Message serialization helpers
+impl Message {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, ChatError> {
+        serialize(self).map_err(|e| ChatError::Internal(format!("Bincode serialize: {}", e)))
+    }
+
+    pub fn from_bytes(data: &[u8]) -> Result<Self, ChatError> {
+        deserialize(data).map_err(|e| ChatError::Internal(format!("Bincode deserialize: {}", e)))
+    }
+
+    pub fn new_plaintext(from: UserId, to: Recipient, content: String) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            from,
+            to,
+            content: MessageContent::Plaintext(content),
+            timestamp: Utc::now(),
+            status: MessageStatus::Pending,
+        }
+    }
+
+    pub fn new_encrypted(from: UserId, to: Recipient, encrypted: EncryptedMessage) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            from,
+            to,
+            content: MessageContent::Encrypted(encrypted),
+            timestamp: Utc::now(),
+            status: MessageStatus::Pending,
+        }
+    }
+}
+
+
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct UserProfile {
+    pub user_id: UserId,
+    pub backup_enabled: bool,
+    pub backup_key: Option<String>, // Optional E2EE key for backup encryption
+    pub last_backup: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GroupBackupMetadata {
+    pub group_id: GroupId,
+    pub backup_owner: UserId, // Who triggered the backup
+    pub last_backup: DateTime<Utc>,
+    pub message_count: u64,
+}
+
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MediaPayload {
+    pub r#type: String, // "image", "video", "file"
+    pub url: String,
+    pub hash: String,
+    pub caption: Option<String>,
+    pub size: Option<u64>,
+    pub duration: Option<u32>, // for video/audio
+}
+
+// // Then in send_direct_message:
+// if let (Some(media_url), Some(media_hash)) = (payload.media_url, payload.media_hash) {
+//     let media_payload = MediaPayload {
+//         r#type: payload.content_type.unwrap_or("file".to_string()),
+//         url: media_url,
+//         hash: media_hash,
+//         caption: if !payload.content.is_empty() { Some(payload.content) } else { None },
+//         size: None,
+//         duration: None,
+//     };
+//     let json = serde_json::to_string(&media_payload).unwrap_or_default();
+//     MessageContent::Plaintext(json)
+// } else {
+//     MessageContent::Plaintext(payload.content)
+// }

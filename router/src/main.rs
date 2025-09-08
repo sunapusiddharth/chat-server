@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use tracing_subscriber;
 use config::Config;
-use router::redis_router::RedisRouter;
-use router::consistent_hash::ConsistentHash;
+use tracing_subscriber;
 use common::{ServerId, UserId, ServerLocation, now};
+
+use crate::redis_router::RedisRouter;
 
 mod consistent_hash;
 mod redis_router;
